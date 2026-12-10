@@ -1,0 +1,1210 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Plan Interactif du Magasin - Carrefour Nancy-Houdemont</title>
+    <!-- Chargement de Tailwind CSS pour une interface mobile-first moderne et réactive -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Bibliothèque légère de génération de QR Code côté client -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <!-- Police Google Fonts Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+            background-color: #f1f5f9;
+            touch-action: none; /* Désactive le zoom natif du navigateur pour gérer notre propre zoom fluide */
+        }
+
+        /* Zone de visualisation du plan */
+        #map-viewport {
+            width: 100%;
+            height: 100%;
+            position: relative;
+            overflow: hidden;
+            cursor: grab;
+            background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+            background-size: 20px 20px;
+        }
+        #map-viewport:active {
+            cursor: grabbing;
+        }
+
+        /* Conteneur transformé à 60fps */
+        #map-transform-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            transform-origin: 0 0;
+            will-change: transform;
+        }
+
+        /* Style des blocs du plan SVG */
+        .aisle-group {
+            cursor: pointer;
+            transition: opacity 0.15s ease;
+        }
+        .aisle-group:hover rect.aisle-bg {
+            filter: brightness(1.08);
+        }
+        .aisle-text {
+            font-family: 'Inter', sans-serif;
+            font-weight: 700;
+            letter-spacing: 0.02em;
+            pointer-events: none;
+            user-select: none;
+        }
+        .aisle-subtext {
+            font-family: 'Inter', sans-serif;
+            font-weight: 500;
+            pointer-events: none;
+            user-select: none;
+        }
+
+        /* Animation de mise en surbrillance d'un rayon sélectionné */
+        @keyframes pulseHighlight {
+            0%, 100% {
+                stroke: #2563eb;
+                stroke-width: 6;
+                filter: drop-shadow(0 0 12px rgba(37, 99, 235, 0.85));
+            }
+            50% {
+                stroke: #facc15;
+                stroke-width: 9;
+                filter: drop-shadow(0 0 20px rgba(250, 204, 21, 0.95));
+            }
+        }
+        .aisle-highlighted rect.aisle-bg {
+            animation: pulseHighlight 1.4s infinite ease-in-out;
+        }
+
+        /* Barre de défilement cachée pour les puces rapides */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+
+        /* Styles spécifiques pour l'impression de l'affiche QR Code */
+        @media print {
+            body * {
+                visibility: hidden;
+            }
+            #print-poster-area, #print-poster-area * {
+                visibility: visible;
+            }
+            #print-poster-area {
+                position: fixed;
+                left: 0;
+                top: 0;
+                width: 100%;
+                height: 100%;
+                background: white !important;
+                display: flex !important;
+                flex-direction: column;
+                align-items: center;
+                justify-content: center;
+                padding: 2cm;
+                box-shadow: none !important;
+                border: none !important;
+            }
+        }
+    </style>
+</head>
+<body class="text-slate-800 select-none">
+
+    <!-- EN-TÊTE FLOTTANT : Titre, Bouton QR Code Magasin & Barre de Recherche -->
+    <header class="fixed top-0 left-0 right-0 z-30 pointer-events-none p-2 sm:p-3 flex flex-col gap-2 max-w-4xl mx-auto">
+        <!-- Barre supérieure -->
+        <div class="pointer-events-auto bg-white/95 backdrop-blur-md shadow-lg rounded-2xl px-3 py-2.5 flex items-center justify-between border border-slate-200/80">
+            <div class="flex items-center gap-2.5 min-w-0">
+                <!-- Icône Plan / Localisation -->
+                <div class="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7"/>
+                    </svg>
+                </div>
+                <div class="truncate">
+                    <h1 class="text-sm sm:text-base font-extrabold text-slate-900 leading-tight truncate">Plan du Magasin</h1>
+                    <p class="text-[11px] sm:text-xs text-slate-500 font-medium truncate">Carrefour Nancy-Houdemont • Tactile</p>
+                </div>
+            </div>
+
+            <!-- Bouton QR Code pour affichage client -->
+            <button id="btn-open-qr" class="shrink-0 bg-slate-900 hover:bg-slate-800 active:scale-95 text-white text-xs sm:text-sm font-semibold px-3 py-2 rounded-xl flex items-center gap-1.5 shadow-sm transition">
+                <svg class="w-4 h-4 text-blue-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"/>
+                </svg>
+                <span>QR Code Client</span>
+            </button>
+        </div>
+
+        <!-- Barre de recherche de rayons / produits -->
+        <div class="pointer-events-auto relative">
+            <div class="bg-white/95 backdrop-blur-md shadow-md rounded-2xl flex items-center px-3 py-2 border border-slate-200/80 focus-within:ring-2 focus-within:ring-blue-500">
+                <svg class="w-4 h-4 text-slate-400 mr-2 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+                </svg>
+                <input id="search-input" type="text" placeholder="Rechercher un rayon (ex: Surgelés, Multimédia, Pain, Vin...)" class="w-full bg-transparent text-xs sm:text-sm text-slate-800 placeholder-slate-400 focus:outline-none">
+                <button id="btn-clear-search" class="hidden text-slate-400 hover:text-slate-600 p-1">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+                    </svg>
+                </button>
+            </div>
+
+            <!-- Liste déroulante des résultats de recherche -->
+            <div id="search-results" class="hidden mt-1.5 bg-white/98 backdrop-blur-md rounded-2xl shadow-xl border border-slate-200 max-h-60 overflow-y-auto divide-y divide-slate-100"></div>
+        </div>
+
+        <!-- Puces d'accès rapide -->
+        <div class="pointer-events-auto flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            <button data-target="entree-principale" class="quick-chip shrink-0 bg-white/90 hover:bg-blue-50 text-slate-700 border border-slate-200/90 text-[11px] font-semibold px-2.5 py-1 rounded-full shadow-sm active:scale-95 transition">📍 Entrée Principale</button>
+            <button data-target="boulangerie" class="quick-chip shrink-0 bg-white/90 hover:bg-blue-50 text-slate-700 border border-slate-200/90 text-[11px] font-semibold px-2.5 py-1 rounded-full shadow-sm active:scale-95 transition">🥖 Boulangerie</button>
+            <button data-target="fruits-legumes" class="quick-chip shrink-0 bg-white/90 hover:bg-blue-50 text-slate-700 border border-slate-200/90 text-[11px] font-semibold px-2.5 py-1 rounded-full shadow-sm active:scale-95 transition">🥦 Fruits & Légumes</button>
+            <button data-target="surgeles" class="quick-chip shrink-0 bg-white/90 hover:bg-blue-50 text-slate-700 border border-slate-200/90 text-[11px] font-semibold px-2.5 py-1 rounded-full shadow-sm active:scale-95 transition">❄️ Surgelés</button>
+            <button data-target="cave-vin" class="quick-chip shrink-0 bg-white/90 hover:bg-blue-50 text-slate-700 border border-slate-200/90 text-[11px] font-semibold px-2.5 py-1 rounded-full shadow-sm active:scale-95 transition">🍷 Cave à vin</button>
+            <button data-target="multimedia" class="quick-chip shrink-0 bg-white/90 hover:bg-blue-50 text-slate-700 border border-slate-200/90 text-[11px] font-semibold px-2.5 py-1 rounded-full shadow-sm active:scale-95 transition">📱 Multimédia</button>
+            <button data-target="caisses" class="quick-chip shrink-0 bg-white/90 hover:bg-blue-50 text-slate-700 border border-slate-200/90 text-[11px] font-semibold px-2.5 py-1 rounded-full shadow-sm active:scale-95 transition">🛒 Caisses</button>
+        </div>
+    </header>
+
+    <!-- ZONE PRINCIPALE : CARTE VECTORIELLE INTERACTIVE (ZOOM & PAN) -->
+    <main id="map-viewport">
+        <div id="map-transform-layer">
+            <!-- SVG Haute Définition reproduisant fidèlement le plan photo -->
+            <svg id="store-svg" width="900" height="1240" viewBox="0 0 900 1240" xmlns="http://www.w3.org/2000/svg" class="shadow-2xl rounded-xl bg-white">
+                <defs>
+                    <!-- Ombre légère pour le cadre du plan -->
+                    <filter id="cardShadow" x="-2%" y="-2%" width="104%" height="104%">
+                        <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#0f172a" flood-opacity="0.12"/>
+                    </filter>
+                </defs>
+
+                <!-- Fond blanc du plan -->
+                <rect x="0" y="0" width="900" height="1240" fill="#ffffff" rx="12"/>
+
+                <!-- Mention légale verticale sur la bordure extrême gauche (fidèle à la photo) -->
+                <text x="14" y="620" transform="rotate(90, 14, 620)" text-anchor="middle" fill="#64748b" font-size="9.5" font-weight="600" letter-spacing="0.06em">
+                    CARREFOUR NANCY HOUDEMONT • PLAN INTERACTIF D'ORIENTATION
+                </text>
+
+                <!-- ========================================================= -->
+                <!-- COLONNE 1 (GAUCHE) : ENTRÉES, FLEURS, CAISSES, ACCUEIL    -->
+                <!-- ========================================================= -->
+
+                <!-- Entrée Haut-Gauche + Croustillant -->
+                <g class="aisle-group" data-id="entree-haut" data-name="Entrée Croustillant (Nord)" data-zone="Accès secondaire côté Boulangerie & Fleurs" data-keywords="entree nord croustillant acces">
+                    <rect class="aisle-bg" x="34" y="34" width="32" height="58" fill="#ffffff" stroke="#1e293b" stroke-width="2.5"/>
+                    <text class="aisle-text" x="50" y="63" transform="rotate(90, 50, 63)" text-anchor="middle" dominant-baseline="central" fill="#1e293b" font-size="11">ENTRÉE</text>
+                    <rect class="aisle-bg" x="34" y="92" width="32" height="68" fill="#c0566b"/>
+                    <text class="aisle-text" x="50" y="126" transform="rotate(90, 50, 126)" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="9">CROUSTILLANT</text>
+                </g>
+
+                <!-- Fleurs -->
+                <g class="aisle-group" data-id="fleurs" data-name="Fleurs & Plantes" data-zone="À gauche après l'entrée nord, face aux Surgelés" data-keywords="fleurs plantes bouquets">
+                    <rect class="aisle-bg" x="34" y="168" width="76" height="44" fill="#8292b8"/>
+                    <text class="aisle-text" x="72" y="190" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="12">FLEURS</text>
+                </g>
+
+                <!-- Ligne de Caisses -->
+                <g class="aisle-group" data-id="caisses" data-name="Ligne de Caisses" data-zone="Côté gauche du magasin, sortie principale" data-keywords="caisses paiement sortie scan">
+                    <rect class="aisle-bg" x="34" y="222" width="76" height="390" fill="#e2e4e8"/>
+                    <text class="aisle-text" x="72" y="417" transform="rotate(90, 72, 417)" text-anchor="middle" dominant-baseline="central" fill="#334155" font-size="16" letter-spacing="0.08em">LIGNE DE CAISSES</text>
+                </g>
+
+                <!-- Accueil Pôle Service -->
+                <g class="aisle-group" data-id="accueil" data-name="Accueil & Pôle Service" data-zone="En bas de la ligne de caisses" data-keywords="accueil service client remboursement sav">
+                    <rect class="aisle-bg" x="34" y="622" width="76" height="68" fill="#233754"/>
+                    <text class="aisle-text" x="72" y="656" transform="rotate(90, 72, 656)" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="10.5">
+                        <tspan x="72" dy="-11">ACCUEIL</tspan>
+                        <tspan x="72" dy="12">PÔLE</tspan>
+                        <tspan x="72" dy="12">SERVICE</tspan>
+                    </text>
+                </g>
+
+                <!-- Cigarette Électronique -->
+                <g class="aisle-group" data-id="cigarette-elec" data-name="Cigarette Électronique" data-zone="Entre l'Accueil et l'Entrée Principale" data-keywords="cigarette electronique vape tabac">
+                    <rect class="aisle-bg" x="34" y="698" width="76" height="34" fill="#c95138"/>
+                    <text class="aisle-text" x="72" y="711" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="9">CIGARETTE</text>
+                    <text class="aisle-text" x="72" y="722" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="9">ÉLECTRONIQUE</text>
+                </g>
+
+                <!-- Entrée Principale -->
+                <g class="aisle-group" data-id="entree-principale" data-name="Entrée Principale" data-zone="Accès principal du magasin, face à la Zone Promotionnelle" data-keywords="entree principale depart accueil">
+                    <rect class="aisle-bg" x="34" y="742" width="36" height="175" fill="#ffffff" stroke="#1e293b" stroke-width="2.5"/>
+                    <text class="aisle-text" x="52" y="830" transform="rotate(90, 52, 830)" text-anchor="middle" dominant-baseline="central" fill="#1e293b" font-size="12">ENTRÉE PRINCIPALE</text>
+                </g>
+
+                <!-- Point Info -->
+                <g class="aisle-group" data-id="point-info" data-name="Point Info" data-zone="Juste à droite de l'Entrée Principale" data-keywords="point info renseignement orientation">
+                    <rect class="aisle-bg" x="92" y="742" width="24" height="175" fill="#233754"/>
+                    <text class="aisle-text" x="104" y="830" transform="rotate(90, 104, 830)" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="11">POINT INFO</text>
+                </g>
+
+                <!-- ========================================================= -->
+                <!-- COLONNE 2 (CENTRE-GAUCHE) : FRAIS, ÉPICERIE, TEXTILE, ETC -->
+                <!-- ========================================================= -->
+
+                <!-- Boulangerie et Pâtisserie -->
+                <g class="aisle-group" data-id="boulangerie" data-name="Boulangerie et Pâtisserie" data-zone="Tout au fond à gauche, après les Fruits et Légumes" data-keywords="boulangerie patisserie pain baguette croissants gateaux">
+                    <rect class="aisle-bg" x="150" y="34" width="310" height="34" fill="#d46a84"/>
+                    <text class="aisle-text" x="305" y="51" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="13.5">BOULANGERIE ET PÂTISSERIE</text>
+                </g>
+
+                <!-- Flèche directionnelle sous Boulangerie -->
+                <g pointer-events="none">
+                    <line x1="155" y1="78" x2="215" y2="78" stroke="#1e293b" stroke-width="2.5"/>
+                    <polygon points="215,73 226,78 215,83" fill="#1e293b"/>
+                </g>
+
+                <!-- Fruits et Légumes -->
+                <g class="aisle-group" data-id="fruits-legumes" data-name="Fruits et Légumes" data-zone="Zone marché au fond à gauche" data-keywords="fruits legumes primeur bio salade pommes">
+                    <rect class="aisle-bg" x="150" y="88" width="215" height="150" fill="#468232"/>
+                    <text class="aisle-text" x="257" y="163" transform="rotate(90, 257, 163)" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="17">
+                        <tspan x="257" dy="-10">FRUITS ET</tspan>
+                        <tspan x="257" dy="20">LÉGUMES</tspan>
+                    </text>
+                </g>
+
+                <!-- Fraîche Découpe -->
+                <g class="aisle-group" data-id="fraiche-decoupe" data-name="Fraîche Découpe" data-zone="Entre Fruits et Légumes et Sushis" data-keywords="fraiche decoupe salade fruits prepares">
+                    <rect class="aisle-bg" x="369" y="88" width="32" height="58" fill="#2c5920"/>
+                    <text class="aisle-text" x="385" y="117" transform="rotate(90, 385, 117)" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="8.5">
+                        <tspan x="385" dy="-5">FRAÎCHE</tspan>
+                        <tspan x="385" dy="10">DÉCOUPE</tspan>
+                    </text>
+                </g>
+
+                <!-- Sushis -->
+                <g class="aisle-group" data-id="sushis" data-name="Stand Sushis" data-zone="À droite des Fruits et Légumes, face au Traiteur" data-keywords="sushis maki japonais traiteur asiatique">
+                    <rect class="aisle-bg" x="405" y="88" width="55" height="58" fill="#d97236"/>
+                    <text class="aisle-text" x="432" y="117" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="11.5">SUSHIS</text>
+                </g>
+
+                <!-- Surgelés -->
+                <g class="aisle-group" data-id="surgeles" data-name="Surgelés" data-zone="Entre Fruits & Légumes et Lait / Crémerie" data-keywords="surgeles glaces pizzas congele">
+                    <rect class="aisle-bg" x="150" y="248" width="310" height="68" fill="#1e355e"/>
+                    <text class="aisle-text" x="305" y="282" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="16">SURGELÉS</text>
+                </g>
+
+                <!-- Lait / Oeufs / Crèmerie -->
+                <g class="aisle-group" data-id="cremerie" data-name="Lait / Oeufs / Crèmerie" data-zone="Allée centrale gauche, sous les Surgelés" data-keywords="lait oeufs cremerie beurre creme">
+                    <rect class="aisle-bg" x="150" y="324" width="310" height="32" fill="#2b3847"/>
+                    <text class="aisle-text" x="305" y="340" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="12">LAIT / OEUFS / CRÈMERIE</text>
+                </g>
+
+                <!-- Petit Déjeuner -->
+                <g class="aisle-group" data-id="petit-dejeuner" data-name="Petit Déjeuner" data-zone="Allée centrale gauche, entre Crèmerie et Bio" data-keywords="petit dejeuner cafe the cereales confiture biscuits">
+                    <rect class="aisle-bg" x="150" y="362" width="310" height="32" fill="#2c3e50"/>
+                    <text class="aisle-text" x="305" y="378" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="12">PETIT DÉJEUNER</text>
+                </g>
+
+                <!-- Bio -->
+                <g class="aisle-group" data-id="bio" data-name="Rayon Bio" data-zone="Allée centrale gauche, entre Petit Déjeuner et Produits du Monde" data-keywords="bio biologique naturel">
+                    <rect class="aisle-bg" x="150" y="400" width="310" height="32" fill="#273c46"/>
+                    <text class="aisle-text" x="305" y="416" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="12.5">BIO</text>
+                </g>
+
+                <!-- Produits du Monde -->
+                <g class="aisle-group" data-id="produits-monde" data-name="Produits du Monde" data-zone="Allée centrale gauche, entre Bio et Droguerie" data-keywords="produits du monde asiatique oriental mexicain">
+                    <rect class="aisle-bg" x="150" y="438" width="310" height="32" fill="#323d47"/>
+                    <text class="aisle-text" x="305" y="454" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="12">PRODUITS DU MONDE</text>
+                </g>
+
+                <!-- Droguerie -->
+                <g class="aisle-group" data-id="droguerie" data-name="Droguerie & Entretien" data-zone="Allée centrale gauche, entre Produits du Monde et Bébé" data-keywords="droguerie lessive menage nettoyage papier toilette">
+                    <rect class="aisle-bg" x="150" y="476" width="310" height="34" fill="#6d4e2a"/>
+                    <text class="aisle-text" x="305" y="493" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="12.5">DROGUERIE</text>
+                </g>
+
+                <!-- Bébé & Puériculture -->
+                <g class="aisle-group" data-id="bebe" data-name="Bébé & Puériculture" data-zone="Entre Droguerie et Textile" data-keywords="bebe puericulture couches lait infantile poussette">
+                    <rect class="aisle-bg" x="150" y="516" width="310" height="30" fill="#b8cca2"/>
+                    <text class="aisle-text" x="305" y="531" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="12">BÉBÉ &amp; PUÉRICULTURE</text>
+                </g>
+
+                <!-- Textile Chaussures Femme Homme & Enfant -->
+                <g class="aisle-group" data-id="textile" data-name="Textile, Chaussures Femme, Homme & Enfant" data-zone="Grand espace jaune au centre-gauche" data-keywords="textile vetements chaussures femme homme enfant mode">
+                    <rect class="aisle-bg" x="150" y="554" width="310" height="145" fill="#e6b822"/>
+                    <text class="aisle-text" x="305" y="626" transform="rotate(90, 305, 626)" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="13">
+                        <tspan x="305" dy="-22">TEXTILE</tspan>
+                        <tspan x="305" dy="15">CHAUSSURES</tspan>
+                        <tspan x="305" dy="15">FEMME</tspan>
+                        <tspan x="305" dy="15">HOMME</tspan>
+                        <tspan x="305" dy="15">&amp; ENFANT</tspan>
+                    </text>
+                </g>
+
+                <!-- Bricolage & Automobile -->
+                <g class="aisle-group" data-id="bricolage" data-name="Bricolage & Automobile" data-zone="Entre le Textile et la Zone Promotionnelle" data-keywords="bricolage automobile voiture outils ampoules piles">
+                    <rect class="aisle-bg" x="150" y="708" width="310" height="56" fill="#594a59"/>
+                    <text class="aisle-text" x="305" y="730" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="14">BRICOLAGE</text>
+                    <text class="aisle-text" x="305" y="748" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="14">&amp; AUTOMOBILE</text>
+                </g>
+
+                <!-- Zone Promotionnelle -->
+                <g class="aisle-group" data-id="zone-promo" data-name="Zone Promotionnelle" data-zone="Grand espace rouge juste en face de l'Entrée Principale" data-keywords="promotion promo catalogue bonnes affaires">
+                    <rect class="aisle-bg" x="150" y="772" width="310" height="185" fill="#b8291c"/>
+                    <text class="aisle-text" x="305" y="864" transform="rotate(90, 305, 864)" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="15">
+                        <tspan x="305" dy="-9">ZONE</tspan>
+                        <tspan x="305" dy="18">PROMOTIONNELLE</tspan>
+                    </text>
+                </g>
+
+                <!-- Flèche directionnelle sous la Zone Promotionnelle -->
+                <g pointer-events="none">
+                    <line x1="155" y1="972" x2="215" y2="972" stroke="#1e293b" stroke-width="2.5"/>
+                    <polygon points="215,967 226,972 215,977" fill="#1e293b"/>
+                </g>
+
+                <!-- ========================================================= -->
+                <!-- BLOC BAS-GAUCHE : LÉGO, JEUX VIDÉOS, CULTURE, JOUETS      -->
+                <!-- ========================================================= -->
+
+                <!-- Légo -->
+                <g class="aisle-group" data-id="lego" data-name="Espace Légo" data-zone="À droite en entrant par l'Entrée Principale" data-keywords="lego construction jouets enfants">
+                    <rect class="aisle-bg" x="148" y="990" width="36" height="105" fill="#e6b822"/>
+                    <text class="aisle-text" x="166" y="1042" transform="rotate(90, 166, 1042)" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="14">LÉGO</text>
+                </g>
+
+                <!-- Jeux Vidéos -->
+                <g class="aisle-group" data-id="jeux-videos" data-name="Jeux Vidéos" data-zone="À côté des Jouets, après l'espace Légo" data-keywords="jeux videos ps5 switch xbox consoles">
+                    <rect class="aisle-bg" x="156" y="1102" width="28" height="98" fill="#1b4370"/>
+                    <text class="aisle-text" x="170" y="1151" transform="rotate(90, 170, 1151)" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="10">JEUX-VIDÉOS</text>
+                </g>
+
+                <!-- Culture -->
+                <g class="aisle-group" data-id="culture" data-name="Culture (Livres, CD, DVD)" data-zone="Face à la Zone Promotionnelle" data-keywords="culture livres librairie bd mangas musique dvd">
+                    <rect class="aisle-bg" x="192" y="990" width="268" height="96" fill="#8f1d62"/>
+                    <text class="aisle-text" x="326" y="1038" transform="rotate(90, 326, 1038)" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="15">CULTURE</text>
+                </g>
+
+                <!-- Jouets -->
+                <g class="aisle-group" data-id="jouets" data-name="Jouets" data-zone="En bas à gauche, entre Jeux-Vidéos et Papeterie" data-keywords="jouets jeux societe peluches enfants">
+                    <rect class="aisle-bg" x="192" y="1092" width="190" height="108" fill="#292524"/>
+                    <text class="aisle-text" x="287" y="1146" transform="rotate(90, 287, 1146)" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="15">JOUETS</text>
+                </g>
+
+                <!-- Papeterie -->
+                <g class="aisle-group" data-id="papeterie" data-name="Papeterie & Fournitures" data-zone="Entre les Jouets et le rayon Multimédia" data-keywords="papeterie stylos cahiers bureau cartables">
+                    <rect class="aisle-bg" x="388" y="1092" width="72" height="108" fill="#e6e6b8"/>
+                    <text class="aisle-text" x="424" y="1146" transform="rotate(90, 424, 1146)" text-anchor="middle" dominant-baseline="central" fill="#334155" font-size="12">PAPETERIE</text>
+                </g>
+
+                <!-- ========================================================= -->
+                <!-- ALLÉE CENTRALE VERTICALE (FLÈCHES DE CIRCULATION)         -->
+                <!-- ========================================================= -->
+                <g pointer-events="none">
+                    <!-- Flèche verticale haut -->
+                    <line x1="472" y1="400" x2="472" y2="330" stroke="#1e293b" stroke-width="2.5"/>
+                    <polygon points="467,330 472,319 477,330" fill="#1e293b"/>
+
+                    <!-- Flèche verticale milieu -->
+                    <line x1="472" y1="860" x2="472" y2="790" stroke="#1e293b" stroke-width="2.5"/>
+                    <polygon points="467,790 472,779 477,790" fill="#1e293b"/>
+
+                    <!-- Flèche verticale bas -->
+                    <line x1="472" y1="1185" x2="472" y2="1125" stroke="#1e293b" stroke-width="2.5"/>
+                    <polygon points="467,1125 472,1114 477,1125" fill="#1e293b"/>
+                </g>
+
+                <!-- ========================================================= -->
+                <!-- COLONNE 3 (CENTRE-DROITE) : TRAITEUR, ÉPICERIE, HYGIÈNE   -->
+                <!-- ========================================================= -->
+
+                <!-- Traiteur et Rôtisserie -->
+                <g class="aisle-group" data-id="rotisserie" data-name="Traiteur et Rôtisserie" data-zone="Tout au fond à droite, près de la Poissonnerie" data-keywords="rotisserie poulet roti traiteur chaud">
+                    <rect class="aisle-bg" x="486" y="34" width="215" height="28" fill="#e6d65c"/>
+                    <text class="aisle-text" x="593" y="44" text-anchor="middle" dominant-baseline="central" fill="#1e293b" font-size="9.5">TRAITEUR ET</text>
+                    <text class="aisle-text" x="593" y="55" text-anchor="middle" dominant-baseline="central" fill="#1e293b" font-size="9.5">RÔTISSERIE</text>
+                </g>
+
+                <!-- Traiteur et Charcuterie libre-service -->
+                <g class="aisle-group" data-id="traiteur-ls-1" data-name="Traiteur et Charcuterie (Libre-Service)" data-zone="Angle fond-droite, à côté de la Poissonnerie" data-keywords="traiteur charcuterie plats prepares libre service">
+                    <rect class="aisle-bg" x="486" y="68" width="215" height="84" fill="#8f8048"/>
+                    <text class="aisle-text" x="593" y="96" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="11.5">TRAITEUR ET</text>
+                    <text class="aisle-text" x="593" y="111" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="11.5">CHARCUTERIE</text>
+                    <text class="aisle-subtext" x="593" y="128" text-anchor="middle" dominant-baseline="central" fill="#f1f5f9" font-size="9.5">libre-service</text>
+                </g>
+
+                <!-- Fromagerie et Charcuterie stand -->
+                <g class="aisle-group" data-id="fromagerie-stand" data-name="Fromagerie et Charcuterie (Stand)" data-zone="Stand coupe traditionnel côté droit" data-keywords="fromagerie charcuterie coupe stand fromage">
+                    <rect class="aisle-bg" x="486" y="158" width="245" height="38" fill="#aba382"/>
+                    <text class="aisle-text" x="608" y="172" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="10.5">FROMAGERIE ET CHARCUTERIE</text>
+                    <text class="aisle-subtext" x="608" y="186" text-anchor="middle" dominant-baseline="central" fill="#f8fafc" font-size="9.5">stand</text>
+                </g>
+
+                <!-- Charcuterie / Traiteur libre-service -->
+                <g class="aisle-group" data-id="charcuterie-ls-2" data-name="Charcuterie / Traiteur (Libre-Service)" data-zone="Face à la Boucherie et Volaille" data-keywords="charcuterie jambon saucisson lardons">
+                    <rect class="aisle-bg" x="486" y="202" width="245" height="44" fill="#2c353d"/>
+                    <text class="aisle-text" x="608" y="218" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="11">CHARCUTERIE / TRAITEUR</text>
+                    <text class="aisle-subtext" x="608" y="234" text-anchor="middle" dominant-baseline="central" fill="#cbd5e1" font-size="9.5">libre-service</text>
+                </g>
+
+                <!-- Yaourts et Fromages -->
+                <g class="aisle-group" data-id="yaourts-fromages" data-name="Yaourts et Fromages" data-zone="Allée centrale droite, entre Charcuterie et Épicerie Salée" data-keywords="yaourts fromages desserts lactes frais">
+                    <rect class="aisle-bg" x="486" y="252" width="245" height="34" fill="#2b3847"/>
+                    <text class="aisle-text" x="608" y="269" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="12">YAOURTS ET FROMAGES</text>
+                </g>
+
+                <!-- Épicerie Salée -->
+                <g class="aisle-group" data-id="epicerie-salee" data-name="Épicerie Salée" data-zone="Allée centrale droite (Pâtes, Riz, Conserves)" data-keywords="epicerie salee pates riz conserves soupes">
+                    <rect class="aisle-bg" x="486" y="292" width="245" height="26" fill="#233754"/>
+                    <text class="aisle-text" x="608" y="305" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="11.5">ÉPICERIE SALÉE</text>
+                </g>
+
+                <!-- Huile et Condiments -->
+                <g class="aisle-group" data-id="huile-condiments" data-name="Huile et Condiments" data-zone="Allée centrale droite, sous l'Épicerie Salée" data-keywords="huile condiments vinaigre moutarde sauces epices">
+                    <rect class="aisle-bg" x="486" y="323" width="245" height="24" fill="#2c3e50"/>
+                    <text class="aisle-text" x="608" y="335" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="11">HUILE ET CONDIMENTS</text>
+                </g>
+
+                <!-- Boissons -->
+                <g class="aisle-group" data-id="boissons" data-name="Boissons (Sodas, Jus)" data-zone="Allée centrale droite, entre Condiments et Apéritifs" data-keywords="boissons sodas coca jus de fruits sirops">
+                    <rect class="aisle-bg" x="486" y="352" width="245" height="24" fill="#2b3847"/>
+                    <text class="aisle-text" x="608" y="364" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="11.5">BOISSONS</text>
+                </g>
+
+                <!-- Gâteaux Apéritif -->
+                <g class="aisle-group" data-id="aperitif" data-name="Gâteaux Apéritif & Chips" data-zone="Allée centrale droite, au-dessus de l'Alcool" data-keywords="gateaux aperitif chips cacahuetes biscuits sales">
+                    <rect class="aisle-bg" x="486" y="381" width="245" height="24" fill="#323d47"/>
+                    <text class="aisle-text" x="608" y="393" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="11">GÂTEAUX APÉRITIF</text>
+                </g>
+
+                <!-- Alcool -->
+                <g class="aisle-group" data-id="alcool" data-name="Alcools & Spiritueux" data-zone="Allée centrale droite, juste au-dessus de la Cave à Vin" data-keywords="alcool spiritueux whisky rhum bieres">
+                    <rect class="aisle-bg" x="486" y="410" width="245" height="26" fill="#233754"/>
+                    <text class="aisle-text" x="608" y="423" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="12">ALCOOL</text>
+                </g>
+
+                <!-- Cave à Vin -->
+                <g class="aisle-group" data-id="cave-vin" data-name="Cave à Vin" data-zone="Allée centrale droite, face aux Eaux" data-keywords="cave a vin rouge blanc rose champagne">
+                    <rect class="aisle-bg" x="486" y="444" width="245" height="66" fill="#52365c"/>
+                    <text class="aisle-text" x="608" y="477" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="14">CAVE À VIN</text>
+                </g>
+
+                <!-- Hygiène et Parfumerie -->
+                <g class="aisle-group" data-id="hygiene" data-name="Hygiène et Parfumerie" data-zone="Allée centrale droite, sous la Cave à Vin" data-keywords="hygiene parfumerie shampoing gel douche dentifrice beaute">
+                    <rect class="aisle-bg" x="486" y="518" width="245" height="82" fill="#cc3b82"/>
+                    <text class="aisle-text" x="608" y="551" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="13.5">HYGIÈNE ET</text>
+                    <text class="aisle-text" x="608" y="569" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="13.5">PARFUMERIE</text>
+                </g>
+
+                <!-- Parapharmacie -->
+                <g class="aisle-group" data-id="parapharmacie" data-name="Parapharmacie" data-zone="Allée centrale droite, entre Hygiène et Arts de la Table" data-keywords="parapharmacie sante soins creme pharmacie">
+                    <rect class="aisle-bg" x="486" y="608" width="245" height="44" fill="#d8c0db"/>
+                    <text class="aisle-text" x="608" y="630" text-anchor="middle" dominant-baseline="central" fill="#334155" font-size="13.5">PARAPHARMACIE</text>
+                </g>
+
+                <!-- Arts de la Table -->
+                <g class="aisle-group" data-id="arts-table" data-name="Arts de la Table & Cuisine" data-zone="Allée centrale droite, entre Parapharmacie et Linge de Maison" data-keywords="arts de la table vaisselle assiettes verres casseroles">
+                    <rect class="aisle-bg" x="486" y="660" width="245" height="30" fill="#7c9c43"/>
+                    <text class="aisle-text" x="608" y="675" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="12.5">ARTS DE LA TABLE</text>
+                </g>
+
+                <!-- Linge de Maison -->
+                <g class="aisle-group" data-id="linge-maison" data-name="Linge de Maison" data-zone="Allée centrale droite, juste au-dessus de la Zone Saisonnière" data-keywords="linge de maison draps serviettes oreillers couettes">
+                    <rect class="aisle-bg" x="486" y="698" width="245" height="30" fill="#824d8c"/>
+                    <text class="aisle-text" x="608" y="713" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="12.5">LINGE DE MAISON</text>
+                </g>
+
+                <!-- Zone Saisonnière -->
+                <g class="aisle-group" data-id="zone-saisonniere" data-name="Zone Saisonnière" data-zone="Grand espace orange à droite de l'allée centrale" data-keywords="zone saisonniere noel rentree ete camping jardin">
+                    <rect class="aisle-bg" x="486" y="736" width="245" height="220" fill="#e69c5c"/>
+                    <text class="aisle-text" x="608" y="846" transform="rotate(90, 608, 846)" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="16">
+                        <tspan x="608" dy="-10">ZONE</tspan>
+                        <tspan x="608" dy="20">SAISONNIÈRE</tspan>
+                    </text>
+                </g>
+
+                <!-- ========================================================= -->
+                <!-- BLOC BAS-DROITE : ÉLECTROMÉNAGER, MULTIMÉDIA, SON, BAGAGE -->
+                <!-- ========================================================= -->
+
+                <!-- Point Vendeur (vertical) -->
+                <g class="aisle-group" data-id="point-vendeur" data-name="Point Vendeur Électroménager / Multimédia" data-zone="À gauche du rayon Électroménager" data-keywords="point vendeur conseil sav electromenager multimedia">
+                    <rect class="aisle-bg" x="486" y="990" width="20" height="96" fill="#2c353d"/>
+                    <text class="aisle-text" x="496" y="1038" transform="rotate(90, 496, 1038)" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="8.5">POINT VENDEUR</text>
+                </g>
+
+                <!-- Petit et Gros Électroménager -->
+                <g class="aisle-group" data-id="electromenager" data-name="Petit et Gros Électroménager" data-zone="En bas à droite, sous la Zone Saisonnière" data-keywords="electromenager lave linge frigo aspirateur cafetiere">
+                    <rect class="aisle-bg" x="512" y="990" width="219" height="96" fill="#1870b8"/>
+                    <text class="aisle-text" x="621" y="1038" transform="rotate(90, 621, 1038)" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="12">
+                        <tspan x="621" dy="-14">PETIT ET</tspan>
+                        <tspan x="621" dy="14">GROS</tspan>
+                        <tspan x="621" dy="14">ÉLECTRO</tspan>
+                        <tspan x="621" dy="14">MÉNAGER</tspan>
+                    </text>
+                </g>
+
+                <!-- Multimédia Téléphonie -->
+                <g class="aisle-group" data-id="multimedia" data-name="Multimédia & Téléphonie" data-zone="En bas à droite, entre Électroménager et Image & Son" data-keywords="multimedia telephonie smartphones ordinateurs tablettes">
+                    <rect class="aisle-bg" x="486" y="1092" width="245" height="66" fill="#4f9c73"/>
+                    <text class="aisle-text" x="608" y="1117" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="13.5">MULTIMÉDIA</text>
+                    <text class="aisle-text" x="608" y="1135" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="13.5">TÉLÉPHONIE</text>
+                </g>
+
+                <!-- Image & Son -->
+                <g class="aisle-group" data-id="image-son" data-name="Image & Son (TV, Audio)" data-zone="Tout en bas à droite" data-keywords="image et son television tv enceintes casques audio">
+                    <rect class="aisle-bg" x="486" y="1164" width="160" height="36" fill="#6387ab"/>
+                    <text class="aisle-text" x="566" y="1182" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="12.5">IMAGE &amp; SON</text>
+                </g>
+
+                <!-- Bagage -->
+                <g class="aisle-group" data-id="bagage" data-name="Bagagerie & Valises" data-zone="Angle tout en bas à droite, à côté d'Image & Son" data-keywords="bagage valises sacs a dos voyage">
+                    <rect class="aisle-bg" x="652" y="1164" width="79" height="36" fill="#784220"/>
+                    <text class="aisle-text" x="691" y="1182" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="12">BAGAGE</text>
+                </g>
+
+                <!-- ========================================================= -->
+                <!-- COLONNE 4 (PÉRIPHÉRIE DROITE) : POISSONNERIE -> SPORT      -->
+                <!-- ========================================================= -->
+
+                <!-- Poissonnerie -->
+                <g class="aisle-group" data-id="poissonnerie" data-name="Poissonnerie" data-zone="Angle tout au fond à droite" data-keywords="poissonnerie poisson fruits de mer crevettes saumon">
+                    <rect class="aisle-bg" x="710" y="34" width="54" height="118" fill="#4696b8"/>
+                    <text class="aisle-text" x="737" y="93" transform="rotate(90, 737, 93)" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="11.5">POISSONNERIE</text>
+                </g>
+
+                <!-- Boucherie et Volaille -->
+                <g class="aisle-group" data-id="boucherie" data-name="Boucherie et Volaille" data-zone="Mur droit, entre Poissonnerie et Eaux" data-keywords="boucherie volaille viande boeuf poulet porc">
+                    <rect class="aisle-bg" x="740" y="158" width="24" height="278" fill="#c94b38"/>
+                    <text class="aisle-text" x="752" y="297" transform="rotate(90, 752, 297)" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="11">BOUCHERIE ET VOLAILLE</text>
+                </g>
+
+                <!-- Eaux -->
+                <g class="aisle-group" data-id="eaux" data-name="Rayon Eaux" data-zone="Mur droit, derrière la Cave à Vin" data-keywords="eaux eau minerale gazeuse packs">
+                    <rect class="aisle-bg" x="740" y="444" width="24" height="66" fill="#9ba3ab"/>
+                    <text class="aisle-text" x="752" y="477" transform="rotate(90, 752, 477)" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="11.5">EAUX</text>
+                </g>
+
+                <!-- Animalerie -->
+                <g class="aisle-group" data-id="animalerie" data-name="Animalerie" data-zone="Mur droit, derrière Hygiène et Parapharmacie" data-keywords="animalerie chien chat croquettes litiere animaux">
+                    <rect class="aisle-bg" x="740" y="518" width="24" height="134" fill="#3273b8"/>
+                    <text class="aisle-text" x="752" y="585" transform="rotate(90, 752, 585)" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="11.5">ANIMALERIE</text>
+                </g>
+
+                <!-- Jardin -->
+                <g class="aisle-group" data-id="jardin" data-name="Jardin & Plantes Extérieures" data-zone="Mur droit, derrière la Zone Saisonnière" data-keywords="jardin terreau plantes exterieur barbecue">
+                    <rect class="aisle-bg" x="740" y="736" width="24" height="220" fill="#3b5e2b"/>
+                    <text class="aisle-text" x="752" y="846" transform="rotate(90, 752, 846)" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="12">JARDIN</text>
+                </g>
+
+                <!-- Sport & Mobilité -->
+                <g class="aisle-group" data-id="sport" data-name="Sport & Mobilité" data-zone="Mur bas-droite, derrière Multimédia" data-keywords="sport mobilite velos trottinettes fitness">
+                    <rect class="aisle-bg" x="740" y="1065" width="24" height="135" fill="#70b832"/>
+                    <text class="aisle-text" x="752" y="1132" transform="rotate(90, 752, 1132)" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="10.5">SPORT &amp; MOBILITÉ</text>
+                </g>
+
+                <!-- ========================================================= -->
+                <!-- COLONNE 5 (EXTRÊME DROITE) : GRAND BANDEAU TITRE          -->
+                <!-- ========================================================= -->
+                <g pointer-events="none">
+                    <rect x="782" y="34" width="84" height="1166" fill="#233754" rx="4"/>
+                    <text x="824" y="617" transform="rotate(90, 824, 617)" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="25" font-weight="800" letter-spacing="0.06em">
+                        PLAN DÉFINITIF DE NOTRE MAGASIN
+                    </text>
+                </g>
+            </svg>
+        </div>
+    </main>
+
+    <!-- CONTRÔLES FLOTTANTS DE ZOOM & ORIENTATION (BAS-DROITE) -->
+    <div class="fixed bottom-4 right-3 sm:bottom-6 sm:right-6 z-20 flex flex-col gap-2">
+        <!-- Indicateur de niveau de zoom -->
+        <div id="zoom-badge" class="bg-slate-900/85 text-white text-[11px] font-bold px-2.5 py-1 rounded-full text-center shadow backdrop-blur-sm">
+            100%
+        </div>
+
+        <div class="bg-white/95 backdrop-blur-md rounded-2xl shadow-xl border border-slate-200/90 flex flex-col overflow-hidden">
+            <button id="btn-zoom-in" title="Zoomer" class="p-3 hover:bg-slate-100 active:bg-slate-200 text-slate-700 border-b border-slate-100 flex items-center justify-center transition">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
+                </svg>
+            </button>
+            <button id="btn-zoom-out" title="Dézoomer" class="p-3 hover:bg-slate-100 active:bg-slate-200 text-slate-700 border-b border-slate-100 flex items-center justify-center transition">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M20 12H4"/>
+                </svg>
+            </button>
+            <button id="btn-reset-view" title="Recentrer le plan" class="p-3 hover:bg-slate-100 active:bg-slate-200 text-blue-600 flex items-center justify-center transition">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"/>
+                </svg>
+            </button>
+        </div>
+    </div>
+
+    <!-- CARTE D'INFORMATION RAYON SÉLECTIONNÉ (BAS-GAUCHE / BAS-CENTRE) -->
+    <div id="aisle-info-card" class="fixed bottom-4 left-3 right-16 sm:bottom-6 sm:left-6 sm:right-auto sm:w-96 z-20 hidden transform transition-all duration-200">
+        <div class="bg-white/98 backdrop-blur-md rounded-2xl shadow-2xl border border-slate-200 p-3.5 sm:p-4">
+            <div class="flex items-start justify-between gap-2">
+                <div>
+                    <span class="inline-block text-[10px] font-bold uppercase tracking-wider text-blue-600 bg-blue-50 px-2 py-0.5 rounded-md mb-1">Rayon sélectionné</span>
+                    <h2 id="info-title" class="text-sm sm:text-base font-extrabold text-slate-900 leading-snug">Nom du rayon</h2>
+                    <p id="info-zone" class="text-xs text-slate-600 mt-0.5 leading-relaxed">Emplacement dans le magasin</p>
+                </div>
+                <button id="btn-close-info" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+                    </svg>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- AIDE GESTUELLE DISCRÈTE AU DÉMARRAGE -->
+    <div id="gesture-hint" class="fixed bottom-4 left-3 sm:bottom-6 sm:left-6 z-10 pointer-events-none bg-slate-900/75 text-white text-[11px] font-medium px-3 py-1.5 rounded-full backdrop-blur-sm shadow">
+        👆 Pincez pour zoomer • Touchez un rayon
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- MODALE : QR CODE & AFFICHE CLIENT PRÊTE À IMPRIMER                     -->
+    <!-- ===================================================================== -->
+    <div id="qr-modal" class="fixed inset-0 z-50 hidden bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+        <div class="bg-white rounded-3xl shadow-2xl max-w-md w-full overflow-hidden border border-slate-200 my-auto">
+            <!-- En-tête modale -->
+            <div class="px-5 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                <div>
+                    <h3 class="text-base font-extrabold text-slate-900">QR Code d'accès client</h3>
+                    <p class="text-xs text-slate-500">À afficher à l'entrée ou en rayon</p>
+                </div>
+                <button id="btn-close-qr" class="w-8 h-8 rounded-full bg-white border border-slate-200 text-slate-500 hover:text-slate-800 flex items-center justify-center">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+                    </svg>
+                </button>
+            </div>
+
+            <!-- Contenu de la modale -->
+            <div class="p-5 space-y-4">
+                <!-- Zone Affiche Prête à Imprimer -->
+                <div id="print-poster-area" class="bg-gradient-to-b from-blue-50 to-white border-2 border-blue-600/20 rounded-2xl p-5 text-center flex flex-col items-center">
+                    <div class="inline-flex items-center gap-1.5 bg-blue-600 text-white text-[11px] font-bold uppercase tracking-wider px-3 py-1 rounded-full mb-2">
+                        <span>Carrefour Nancy-Houdemont</span>
+                    </div>
+                    <h4 class="text-lg sm:text-xl font-extrabold text-slate-900 leading-tight">
+                        Consultez le plan du magasin sur votre smartphone
+                    </h4>
+                    <p class="text-xs text-slate-600 mt-1 mb-4">
+                        Scannez ce QR code avec l'appareil photo de votre téléphone (sans téléchargement requis)
+                    </p>
+
+                    <!-- Conteneur du QR Code généré -->
+                    <div class="bg-white p-3.5 rounded-2xl shadow-md border border-slate-200 inline-block">
+                        <div id="qrcode-container"></div>
+                    </div>
+
+                    <p class="text-[11px] font-semibold text-slate-500 mt-3">
+                        Zoom tactile • Recherche rapide par rayon
+                    </p>
+                </div>
+
+                <!-- Champ URL personnalisable (utile si hébergé sur un lien public) -->
+                <div>
+                    <label for="qr-url-input" class="block text-xs font-bold text-slate-700 mb-1">
+                        Lien encodé dans le QR Code :
+                    </label>
+                    <div class="flex gap-2">
+                        <input id="qr-url-input" type="url" class="flex-1 text-xs bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="https://votre-site.fr/plan">
+                        <button id="btn-update-qr" class="bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold px-3 py-2 rounded-xl transition">
+                            Actualiser
+                        </button>
+                    </div>
+                    <p id="local-url-warning" class="hidden text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mt-1.5">
+                        ⚠️ Vous consultez ce fichier en local. Une fois mis en ligne (ex: Netlify, GitHub Pages ou votre serveur), collez son adresse publique ci-dessus avant d'imprimer.
+                    </p>
+                </div>
+
+                <!-- Boutons d'action -->
+                <div class="grid grid-cols-2 gap-2.5 pt-1">
+                    <button id="btn-download-poster" class="bg-blue-600 hover:bg-blue-700 active:scale-95 text-white text-xs sm:text-sm font-bold py-2.5 px-3 rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                        </svg>
+                        <span>Télécharger PNG</span>
+                    </button>
+                    <button id="btn-print-poster" class="bg-slate-900 hover:bg-slate-800 active:scale-95 text-white text-xs sm:text-sm font-bold py-2.5 px-3 rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"/>
+                        </svg>
+                        <span>Imprimer l'affiche</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Boîte de notification discrète (remplace alert()) -->
+    <div id="toast-msg" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 hidden bg-slate-900 text-white text-xs font-semibold px-4 py-2 rounded-full shadow-xl"></div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            /* =====================================================================
+               1. INITIALISATION DU MOTEUR DE ZOOM & DÉPLACEMENT TACTILE (PAN/ZOOM)
+               ===================================================================== */
+            const viewport = document.getElementById('map-viewport');
+            const transformLayer = document.getElementById('map-transform-layer');
+            const storeSvg = document.getElementById('store-svg');
+            const zoomBadge = document.getElementById('zoom-badge');
+            const gestureHint = document.getElementById('gesture-hint');
+
+            const MAP_WIDTH = 900;
+            const MAP_HEIGHT = 1240;
+
+            let state = {
+                scale: 1,
+                minScale: 0.35,
+                maxScale: 4.5,
+                x: 0,
+                y: 0,
+                isDragging: false,
+                startX: 0,
+                startY: 0,
+                hasMoved: false,
+                initialPinchDist: null,
+                initialPinchScale: 1,
+                pinchCenterX: 0,
+                pinchCenterY: 0,
+                lastTapTime: 0
+            };
+
+            function applyTransform(smooth = false) {
+                if (smooth) {
+                    transformLayer.style.transition = 'transform 0.35s cubic-bezier(0.22, 1, 0.36, 1)';
+                } else {
+                    transformLayer.style.transition = 'none';
+                }
+                transformLayer.style.transform = `translate3d(${state.x}px, ${state.y}px, 0) scale(${state.scale})`;
+                zoomBadge.textContent = `${Math.round(state.scale * 100)}%`;
+            }
+
+            // Ajuste le plan pour qu'il soit entièrement visible et centré au chargement
+            function resetView(smooth = true) {
+                const vw = viewport.clientWidth;
+                const vh = viewport.clientHeight;
+                const topOffset = 115; // Espace réservé à l'en-tête flottant
+                const bottomOffset = 30;
+                const availableHeight = Math.max(200, vh - topOffset - bottomOffset);
+                const availableWidth = vw - 24;
+
+                const fitScale = Math.min(availableWidth / MAP_WIDTH, availableHeight / MAP_HEIGHT);
+                state.minScale = Math.min(0.3, fitScale * 0.8);
+                state.scale = fitScale;
+                state.x = (vw - MAP_WIDTH * state.scale) / 2;
+                state.y = topOffset + (availableHeight - MAP_HEIGHT * state.scale) / 2;
+
+                applyTransform(smooth);
+            }
+
+            // Zoom centré sur un point précis de l'écran (curseur ou centre du pincement)
+            function zoomAtPoint(newScale, clientX, clientY, smooth = false) {
+                const clampedScale = Math.min(state.maxScale, Math.max(state.minScale, newScale));
+                const ratio = clampedScale / state.scale;
+
+                state.x = clientX - (clientX - state.x) * ratio;
+                state.y = clientY - (clientY - state.y) * ratio;
+                state.scale = clampedScale;
+
+                applyTransform(smooth);
+            }
+
+            // Initialisation au chargement et lors du redimensionnement
+            resetView(false);
+            window.addEventListener('resize', () => resetView(false));
+
+            // Boutons + / - / Recentrer
+            document.getElementById('btn-zoom-in').addEventListener('click', () => {
+                zoomAtPoint(state.scale * 1.35, viewport.clientWidth / 2, viewport.clientHeight / 2, true);
+            });
+            document.getElementById('btn-zoom-out').addEventListener('click', () => {
+                zoomAtPoint(state.scale / 1.35, viewport.clientWidth / 2, viewport.clientHeight / 2, true);
+            });
+            document.getElementById('btn-reset-view').addEventListener('click', () => {
+                clearHighlight();
+                resetView(true);
+            });
+
+            // Gestion de la molette souris (Desktop)
+            viewport.addEventListener('wheel', (e) => {
+                e.preventDefault();
+                const zoomFactor = e.deltaY < 0 ? 1.15 : 0.87;
+                zoomAtPoint(state.scale * zoomFactor, e.clientX, e.clientY, false);
+            }, { passive: false });
+
+            // Gestion Souris (Clic + Glisser)
+            viewport.addEventListener('mousedown', (e) => {
+                if (e.button !== 0) return;
+                state.isDragging = true;
+                state.hasMoved = false;
+                state.startX = e.clientX - state.x;
+                state.startY = e.clientY - state.y;
+                transformLayer.style.transition = 'none';
+            });
+
+            window.addEventListener('mousemove', (e) => {
+                if (!state.isDragging) return;
+                const dx = e.clientX - state.startX;
+                const dy = e.clientY - state.startY;
+                if (Math.abs(dx - state.x) > 3 || Math.abs(dy - state.y) > 3) {
+                    state.hasMoved = true;
+                }
+                state.x = dx;
+                state.y = dy;
+                applyTransform(false);
+            });
+
+            window.addEventListener('mouseup', () => {
+                state.isDragging = false;
+            });
+
+            // Double-clic pour zoomer/dézoomer rapidement
+            viewport.addEventListener('dblclick', (e) => {
+                if (state.scale > 1.2) {
+                    resetView(true);
+                } else {
+                    zoomAtPoint(2.0, e.clientX, e.clientY, true);
+                }
+            });
+
+            // Gestion Tactile Smartphone (1 doigt = déplacement, 2 doigts = pinch-to-zoom)
+            function getTouchDistance(touches) {
+                const dx = touches[0].clientX - touches[1].clientX;
+                const dy = touches[0].clientY - touches[1].clientY;
+                return Math.hypot(dx, dy);
+            }
+
+            viewport.addEventListener('touchstart', (e) => {
+                if (gestureHint) gestureHint.style.opacity = '0';
+
+                if (e.touches.length === 1) {
+                    state.isDragging = true;
+                    state.hasMoved = false;
+                    state.startX = e.touches[0].clientX - state.x;
+                    state.startY = e.touches[0].clientY - state.y;
+
+                    // Détection du double-tap sur mobile
+                    const now = Date.now();
+                    if (now - state.lastTapTime < 280) {
+                        e.preventDefault();
+                        if (state.scale > 1.2) {
+                            resetView(true);
+                        } else {
+                            zoomAtPoint(2.1, e.touches[0].clientX, e.touches[0].clientY, true);
+                        }
+                    }
+                    state.lastTapTime = now;
+                } else if (e.touches.length === 2) {
+                    state.isDragging = false;
+                    state.hasMoved = true;
+                    state.initialPinchDist = getTouchDistance(e.touches);
+                    state.initialPinchScale = state.scale;
+                    state.pinchCenterX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+                    state.pinchCenterY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+                }
+            }, { passive: false });
+
+            viewport.addEventListener('touchmove', (e) => {
+                e.preventDefault();
+                if (e.touches.length === 1 && state.isDragging) {
+                    const nx = e.touches[0].clientX - state.startX;
+                    const ny = e.touches[0].clientY - state.startY;
+                    if (Math.abs(nx - state.x) > 4 || Math.abs(ny - state.y) > 4) {
+                        state.hasMoved = true;
+                    }
+                    state.x = nx;
+                    state.y = ny;
+                    applyTransform(false);
+                } else if (e.touches.length === 2 && state.initialPinchDist) {
+                    const currentDist = getTouchDistance(e.touches);
+                    const centerX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+                    const centerY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+
+                    const targetScale = state.initialPinchScale * (currentDist / state.initialPinchDist);
+                    zoomAtPoint(targetScale, centerX, centerY, false);
+                }
+            }, { passive: false });
+
+            viewport.addEventListener('touchend', (e) => {
+                if (e.touches.length < 2) {
+                    state.initialPinchDist = null;
+                }
+                if (e.touches.length === 0) {
+                    state.isDragging = false;
+                } else if (e.touches.length === 1) {
+                    state.isDragging = true;
+                    state.startX = e.touches[0].clientX - state.x;
+                    state.startY = e.touches[0].clientY - state.y;
+                }
+            });
+
+            /* =====================================================================
+               2. INTERACTION AVEC LES RAYONS & RECHERCHE RAPIDE
+               ===================================================================== */
+            const aisleGroups = Array.from(document.querySelectorAll('.aisle-group'));
+            const infoCard = document.getElementById('aisle-info-card');
+            const infoTitle = document.getElementById('info-title');
+            const infoZone = document.getElementById('info-zone');
+            const searchInput = document.getElementById('search-input');
+            const searchResults = document.getElementById('search-results');
+            const btnClearSearch = document.getElementById('btn-clear-search');
+
+            // Indexation de tous les rayons du plan SVG
+            const aislesData = aisleGroups.map(group => {
+                const rect = group.querySelector('rect.aisle-bg');
+                return {
+                    id: group.dataset.id,
+                    name: group.dataset.name,
+                    zone: group.dataset.zone,
+                    keywords: (group.dataset.keywords || '').toLowerCase(),
+                    element: group,
+                    cx: parseFloat(rect.getAttribute('x')) + parseFloat(rect.getAttribute('width')) / 2,
+                    cy: parseFloat(rect.getAttribute('y')) + parseFloat(rect.getAttribute('height')) / 2
+                };
+            });
+
+            function clearHighlight() {
+                aisleGroups.forEach(g => g.classList.remove('aisle-highlighted'));
+                infoCard.classList.add('hidden');
+            }
+
+            // Centre la caméra sur un rayon précis et affiche sa fiche
+            function focusOnAisle(aisleObj, zoomLevel = 1.65) {
+                clearHighlight();
+                aisleObj.element.classList.add('aisle-highlighted');
+
+                const vw = viewport.clientWidth;
+                const vh = viewport.clientHeight;
+                const targetScale = Math.max(state.scale, Math.min(state.maxScale, zoomLevel));
+
+                state.scale = targetScale;
+                state.x = vw / 2 - aisleObj.cx * targetScale;
+                state.y = (vh / 2 + 20) - aisleObj.cy * targetScale;
+                applyTransform(true);
+
+                infoTitle.textContent = aisleObj.name;
+                infoZone.textContent = aisleObj.zone;
+                infoCard.classList.remove('hidden');
+            }
+
+            // Clic / Tap direct sur un rayon du plan
+            aislesData.forEach(aisle => {
+                aisle.element.addEventListener('click', (e) => {
+                    if (state.hasMoved) return; // Ignore si l'utilisateur faisait glisser la carte
+                    e.stopPropagation();
+                    focusOnAisle(aisle, Math.max(state.scale, 1.35));
+                });
+            });
+
+            document.getElementById('btn-close-info').addEventListener('click', clearHighlight);
+
+            // Puces d'accès rapide
+            document.querySelectorAll('.quick-chip').forEach(chip => {
+                chip.addEventListener('click', () => {
+                    const targetId = chip.dataset.target;
+                    const found = aislesData.find(a => a.id === targetId);
+                    if (found) focusOnAisle(found, 1.6);
+                });
+            });
+
+            // Filtrage en direct dans la barre de recherche
+            function normalizeStr(str) {
+                return str.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+            }
+
+            searchInput.addEventListener('input', () => {
+                const rawQuery = searchInput.value.trim();
+                btnClearSearch.classList.toggle('hidden', rawQuery.length === 0);
+
+                if (rawQuery.length === 0) {
+                    searchResults.classList.add('hidden');
+                    return;
+                }
+
+                const q = normalizeStr(rawQuery);
+                const matches = aislesData.filter(a =>
+                    normalizeStr(a.name).includes(q) ||
+                    normalizeStr(a.keywords).includes(q) ||
+                    normalizeStr(a.zone).includes(q)
+                );
+
+                searchResults.innerHTML = '';
+                if (matches.length === 0) {
+                    searchResults.innerHTML = `<div class="px-4 py-3 text-xs text-slate-500">Aucun rayon trouvé pour « ${rawQuery} »</div>`;
+                } else {
+                    matches.slice(0, 8).forEach(match => {
+                        const item = document.createElement('button');
+                        item.className = 'w-full text-left px-4 py-2.5 hover:bg-blue-50 active:bg-blue-100 flex items-center justify-between gap-2 transition';
+                        item.innerHTML = `
+                            <div class="min-w-0">
+                                <div class="text-xs sm:text-sm font-bold text-slate-800 truncate">${match.name}</div>
+                                <div class="text-[11px] text-slate-500 truncate">${match.zone}</div>
+                            </div>
+                            <span class="shrink-0 text-[11px] font-bold text-blue-600 bg-blue-50 px-2 py-1 rounded-lg">Voir →</span>
+                        `;
+                        item.addEventListener('click', () => {
+                            focusOnAisle(match, 1.75);
+                            searchResults.classList.add('hidden');
+                            searchInput.blur();
+                        });
+                        searchResults.appendChild(item);
+                    });
+                }
+                searchResults.classList.remove('hidden');
+            });
+
+            btnClearSearch.addEventListener('click', () => {
+                searchInput.value = '';
+                btnClearSearch.classList.add('hidden');
+                searchResults.classList.add('hidden');
+                searchInput.focus();
+            });
+
+            // Ferme les résultats de recherche si on touche la carte
+            viewport.addEventListener('pointerdown', () => {
+                searchResults.classList.add('hidden');
+            });
+
+            /* =====================================================================
+               3. GÉNÉRATEUR DE QR CODE & AFFICHE IMPRIMABLE POUR LES CLIENTS
+               ===================================================================== */
+            const qrModal = document.getElementById('qr-modal');
+            const qrContainer = document.getElementById('qrcode-container');
+            const qrUrlInput = document.getElementById('qr-url-input');
+            const localWarning = document.getElementById('local-url-warning');
+            const toastMsg = document.getElementById('toast-msg');
+
+            function showToast(text) {
+                toastMsg.textContent = text;
+                toastMsg.classList.remove('hidden');
+                setTimeout(() => toastMsg.classList.add('hidden'), 2800);
+            }
+
+            function renderQRCode(urlText) {
+                qrContainer.innerHTML = '';
+                const cleanUrl = urlText.trim() || window.location.href;
+                new QRCode(qrContainer, {
+                    text: cleanUrl,
+                    width: 190,
+                    height: 190,
+                    colorDark: '#0f172a',
+                    colorLight: '#ffffff',
+                    correctLevel: QRCode.CorrectLevel.H
+                });
+            }
+
+            // Détecte l'URL courante au démarrage
+            const currentUrl = window.location.href;
+            qrUrlInput.value = currentUrl;
+            if (currentUrl.startsWith('file://') || currentUrl.startsWith('about:') || currentUrl.startsWith('blob:')) {
+                localWarning.classList.remove('hidden');
+            }
+            renderQRCode(currentUrl);
+
+            document.getElementById('btn-open-qr').addEventListener('click', () => {
+                qrModal.classList.remove('hidden');
+            });
+            document.getElementById('btn-close-qr').addEventListener('click', () => {
+                qrModal.classList.add('hidden');
+            });
+            qrModal.addEventListener('click', (e) => {
+                if (e.target === qrModal) qrModal.classList.add('hidden');
+            });
+
+            document.getElementById('btn-update-qr').addEventListener('click', () => {
+                renderQRCode(qrUrlInput.value);
+                localWarning.classList.add('hidden');
+                showToast('QR Code mis à jour !');
+            });
+
+            // Impression directe de l'affiche
+            document.getElementById('btn-print-poster').addEventListener('click', () => {
+                window.print();
+            });
+
+            // Exportation en image PNG haute résolution (affiche complète avec QR Code)
+            document.getElementById('btn-download-poster').addEventListener('click', () => {
+                const qrCanvas = qrContainer.querySelector('canvas');
+                if (!qrCanvas) {
+                    showToast('Génération du QR Code en cours...');
+                    return;
+                }
+
+                const posterCanvas = document.createElement('canvas');
+                posterCanvas.width = 800;
+                posterCanvas.height = 1060;
+                const ctx = posterCanvas.getContext('2d');
+
+                // Fond blanc et bordure élégante
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, 800, 1060);
+
+                ctx.strokeStyle = '#2563eb';
+                ctx.lineWidth = 12;
+                ctx.strokeRect(30, 30, 740, 1000);
+
+                // Bandeau supérieur bleu
+                ctx.fillStyle = '#2563eb';
+                ctx.fillRect(30, 30, 740, 120);
+
+                ctx.fillStyle = '#ffffff';
+                ctx.font = 'bold 28px Inter, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText('CARREFOUR NANCY-HOUDEMONT', 400, 100);
+
+                // Titre principal
+                ctx.fillStyle = '#0f172a';
+                ctx.font = '800 42px Inter, sans-serif';
+                ctx.fillText('PLAN INTERACTIF', 400, 235);
+                ctx.fillText('DU MAGASIN', 400, 288);
+
+                ctx.fillStyle = '#475569';
+                ctx.font = '500 22px Inter, sans-serif';
+                ctx.fillText('Scannez ce QR Code avec votre smartphone', 400, 345);
+                ctx.fillText('pour trouver vos rayons instantanément', 400, 378);
+
+                // Cadre du QR Code
+                ctx.fillStyle = '#f8fafc';
+                ctx.fillRect(215, 425, 370, 370);
+                ctx.strokeStyle = '#cbd5e1';
+                ctx.lineWidth = 3;
+                ctx.strokeRect(215, 425, 370, 370);
+
+                // Dessin du QR Code au centre
+                ctx.drawImage(qrCanvas, 240, 450, 320, 320);
+
+                // Pied de page
+                ctx.fillStyle = '#1e293b';
+                ctx.font = 'bold 22px Inter, sans-serif';
+                ctx.fillText('1. Ouvrez l’appareil photo de votre téléphone', 400, 865);
+                ctx.fillText('2. Visez le code et touchez le lien affiché', 400, 905);
+
+                ctx.fillStyle = '#2563eb';
+                ctx.font = 'bold 18px Inter, sans-serif';
+                ctx.fillText('Aucune application à télécharger', 400, 965);
+
+                // Déclenchement du téléchargement PNG
+                const link = document.createElement('a');
+                link.download = 'Affiche-QR-Plan-Magasin.png';
+                link.href = posterCanvas.toDataURL('image/png');
+                link.click();
+                showToast('Affiche PNG téléchargée !');
+            });
+        });
+    </script>
+</body>
+</html>
